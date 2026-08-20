@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+[B L U E D E F E AT] iOS Modem Scanner v1.0
+iSH Shell için uyarlanmış - Sadece tarama ve test
+"""
+
+import os
+import sys
+import time
+import socket
+import subprocess
+import re
+from datetime import datetime
+
+# ---------- RENKLER (iSH için) ----------
+class Colors:
+    HEADER = '\033[95m'
+    BLUE = '\033[94m'
+    CYAN = '\033[96m'
+    GREEN = '\033[92m'
+    YELLOW = '\033[93m'
+    RED = '\033[91m'
+    WHITE = '\033[97m'
+    BOLD = '\033[1m'
+    RESET = '\033[0m'
+    MAGENTA = '\033[35m'
+    
+    @staticmethod
+    def clear():
+        os.system('clear')
+    
+    @staticmethod
+    def print_banner():
+        banner = f"""
+{Colors.CYAN}{Colors.BOLD}
+╔═══════════════════════════════════════════════════════════════╗
+║  {Colors.YELLOW}📱 iSH MODEM SCANNER v1.0 {Colors.CYAN}                             ║
+║  {Colors.GREEN}[ iOS için Uyarlanmış - Tarama Modu ]{Colors.CYAN}                   ║
+╚═══════════════════════════════════════════════════════════════╝
+{Colors.RESET}
+        """
+        print(banner)
+    
+    @staticmethod
+    def success(msg): print(f"{Colors.GREEN}[+] {msg}{Colors.RESET}")
+    @staticmethod
+    def error(msg): print(f"{Colors.RED}[-] {msg}{Colors.RESET}")
+    @staticmethod
+    def info(msg): print(f"{Colors.CYAN}[*] {msg}{Colors.RESET}")
+    @staticmethod
+    def warn(msg): print(f"{Colors.YELLOW}[!] {msg}{Colors.RESET}")
+
+# ---------- iOS UYUMLU MODEM TARAYICI ----------
+class iOSModemScanner:
+    def __init__(self):
+        self.targets = []
+    
+    def scan_local_network(self):
+        """Yerel ağdaki cihazları tara"""
+        Colors.info("Yerel ağ taranıyor...")
+        
+        # Kendi IP'ni al
+        try:
+            hostname = socket.gethostname()
+            local_ip = socket.gethostbyname(hostname)
+            Colors.info(f"Kendi IP: {local_ip}")
+            
+            # Ağ prefix'ini al
+            ip_parts = local_ip.split('.')
+            network_prefix = '.'.join(ip_parts[:3])
+            
+            Colors.info(f"Ağ: {network_prefix}.0/24")
+            
+            # Ping ile cihazları bul
+            found_devices = []
+            for i in range(1, 255):
+                ip = f"{network_prefix}.{i}"
+                response = subprocess.run(
+                    ['ping', '-c', '1', '-W', '1', ip],
+                    capture_output=True,
+                    timeout=2
+                )
+                if response.returncode == 0:
+                    found_devices.append(ip)
+                    Colors.success(f"Bulundu: {ip}")
+                if i % 20 == 0:
+                    print(f"{Colors.YELLOW}... {i}/254 taranıyor{Colors.RESET}")
+            
+            return found_devices
+            
+        except Exception as e:
+            Colors.error(f"Tarama hatası: {e}")
+            return []
+    
+    def scan_ports(self, ip, ports=None):
+        """Port taraması"""
+        if not ports:
+            ports = [21, 22, 23, 25, 53, 80, 443, 8080, 8443]
+        
+        Colors.info(f"Port taranıyor: {ip}")
+        open_ports = []
+        
+        for port in ports:
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(1)
+                result = sock.connect_ex((ip, port))
+                if result == 0:
+                    open_ports.append(port)
+                    Colors.success(f"Port {port} AÇIK")
+                sock.close()
+            except:
+                pass
+        
+        return open_ports
+    
+    def default_router_login_try(self, ip="192.168.1.1"):
+        """Router girişi dene"""
+        Colors.info(f"Router girişi deneniyor: {ip}")
+        
+        # Bu kısım sadece demo - iOS'da çalışmayabilir
+        try:
+            import urllib.request
+            import base64
+            
+            defaults = {
+                "admin": ["admin", "1234", "password", ""],
+                "root": ["root", "admin", "12345", ""],
+                "user": ["user", "1234", "password", ""]
+            }
+            
+            for username, passwords in defaults.items():
+                for password in passwords:
+                    try:
+                        auth = base64.b64encode(f"{username}:{password}".encode()).decode()
+                        req = urllib.request.Request(
+                            f"http://{ip}",
+                            headers={"Authorization": f"Basic {auth}"}
+                        )
+                        response = urllib.request.urlopen(req, timeout=3)
+                        if response.code == 200:
+                            Colors.success(f"✅ {username}:{password}")
+                            return (username, password)
+                    except:
+                        continue
+        except:
+            Colors.warn("HTTP testi iOS'da çalışmayabilir")
+        
+        return None
+    
+    def show_menu(self):
+        """Menü göster"""
+        Colors.clear()
+        Colors.print_banner()
+        
+        print(f"""
+{Colors.CYAN}┌──────────────────────────────────────────────────┐
+│  {Colors.YELLOW}[1] {Colors.WHITE}Yerel Ağ Tara (Ping)        {Colors.CYAN}│
+│  {Colors.YELLOW}[2] {Colors.WHITE}Port Tara                   {Colors.CYAN}│
+│  {Colors.YELLOW}[3] {Colors.WHITE}Router Default Dene        {Colors.CYAN}│
+│  {Colors.YELLOW}[4] {Colors.WHITE}Full Scan (Ağ + Port)     {Colors.CYAN}│
+│  {Colors.YELLOW}[5] {Colors.WHITE}Network Info              {Colors.CYAN}│
+│  {Colors.YELLOW}[6] {Colors.RED}Çıkış                       {Colors.CYAN}│
+└──────────────────────────────────────────────────┘
+        """)
+        
+        choice = input(f"{Colors.GREEN}➜ Seçim: {Colors.RESET}").strip()
+        return choice
+    
+    def show_network_info(self):
+        """Ağ bilgilerini göster"""
+        try:
+            # ifconfig çıktısını al
+            result = subprocess.run(['ifconfig'], capture_output=True, text=True)
+            print(result.stdout)
+            
+            # DNS bilgileri
+            try:
+                with open('/etc/resolv.conf', 'r') as f:
+                    print(f"\n{Colors.CYAN}DNS Bilgileri:{Colors.RESET}")
+                    print(f.read())
+            except:
+                pass
+            
+        except Exception as e:
+            Colors.error(f"Hata: {e}")
+    
+    def run(self):
+        """Ana döngü"""
+        while True:
+            try:
+                choice = self.show_menu()
+                
+                if choice == '1':
+                    devices = self.scan_local_network()
+                    if devices:
+                        Colors.success(f"{len(devices)} cihaz bulundu!")
+                        for ip in devices:
+                            print(f"  • {ip}")
+                    else:
+                        Colors.warn("Hiç cihaz bulunamadı!")
+                    input(f"\n{Colors.CYAN}Enter'a bas...{Colors.RESET}")
+                
+                elif choice == '2':
+                    ip = input(f"{Colors.GREEN}IP adresi: {Colors.RESET}")
+                    ports = input(f"{Colors.GREEN}Portlar (örn: 80,443 veya boş bırak): {Colors.RESET}")
+                    if ports:
+                        port_list = [int(p.strip()) for p in ports.split(',')]
+                    else:
+                        port_list = None
+                    
+                    open_ports = self.scan_ports(ip, port_list)
+                    if open_ports:
+                        Colors.success(f"Açık portlar: {', '.join(map(str, open_ports))}")
+                    else:
+                        Colors.warn("Açık port bulunamadı!")
+                    input(f"\n{Colors.CYAN}Enter'a bas...{Colors.RESET}")
+                
+                elif choice == '3':
+                    ip = input(f"{Colors.GREEN}Router IP (varsayılan 192.168.1.1): {Colors.RESET}") or "192.168.1.1"
+                    result = self.default_router_login_try(ip)
+                    if not result:
+                        Colors.warn("Giriş bulunamadı!")
+                    input(f"\n{Colors.CYAN}Enter'a bas...{Colors.RESET}")
+                
+                elif choice == '4':
+                    Colors.info("Full scan başlatılıyor...")
+                    devices = self.scan_local_network()
+                    if devices:
+                        Colors.success(f"{len(devices)} cihaz bulundu!")
+                        for ip in devices[:5]:  # İlk 5 cihazı tara
+                            Colors.info(f"Port taranıyor: {ip}")
+                            open_ports = self.scan_ports(ip)
+                            if open_ports:
+                                print(f"  • {ip} -> {', '.join(map(str, open_ports))}")
+                    input(f"\n{Colors.CYAN}Enter'a bas...{Colors.RESET}")
+                
+                elif choice == '5':
+                    self.show_network_info()
+                    input(f"\n{Colors.CYAN}Enter'a bas...{Colors.RESET}")
+                
+                elif choice == '6':
+                    Colors.info("Çıkılıyor...")
+                    sys.exit(0)
+                
+                else:
+                    Colors.error("Geçersiz seçim!")
+                    time.sleep(1)
+                    
+            except KeyboardInterrupt:
+                Colors.warn("\nDurduruldu!")
+                sys.exit(0)
+            except Exception as e:
+                Colors.error(f"Hata: {e}")
+                input(f"\n{Colors.CYAN}Enter'a bas...{Colors.RESET}")
+
+# ---------- ÇALIŞTIR ----------
+if __name__ == "__main__":
+    try:
+        scanner = iOSModemScanner()
+        scanner.run()
+    except KeyboardInterrupt:
+        Colors.warn("\nDurduruldu!")
+        sys.exit(0)
+    except Exception as e:
+        Colors.error(f"Hata: {e}")
+        sys.exit(1)
